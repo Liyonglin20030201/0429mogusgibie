@@ -8,7 +8,10 @@ document.addEventListener('DOMContentLoaded', function() {
 let currentImageFile = null;
 let cameraInterval = null;
 let mediaStream = null;
+let isCameraRunning = false;
 const DETECTION_INTERVAL = 200;
+const STATUS_POLL_INTERVAL = 500;
+let statusPollInterval = null;
 
 function initTabSwitching() {
     const navTabs = document.querySelectorAll('.nav-tab');
@@ -285,38 +288,79 @@ function startCamera() {
     showLoading();
     
     const videoFeed = document.getElementById('videoFeed');
+    const videoElement = document.getElementById('videoElement');
     const videoPlaceholder = document.getElementById('videoPlaceholder');
     const startCameraBtn = document.getElementById('startCameraBtn');
     const stopCameraBtn = document.getElementById('stopCameraBtn');
     const captureBtn = document.getElementById('captureBtn');
     const detectionStatus = document.getElementById('detectionStatus');
     const detectionCount = document.getElementById('detectionCount');
+    const realTimeList = document.getElementById('realTimeList');
     
-    videoFeed.src = '/video_feed?' + new Date().getTime();
-    videoFeed.style.display = 'block';
-    videoPlaceholder.style.display = 'none';
-    
-    startCameraBtn.style.display = 'none';
-    stopCameraBtn.style.display = 'inline-block';
-    captureBtn.style.display = 'inline-block';
-    
-    detectionStatus.textContent = '运行中';
-    detectionStatus.className = 'status-value running';
-    detectionCount.textContent = '检测中...';
-    
-    hideLoading();
-    showToast('摄像头已开启，实时检测中...', 'success');
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({ 
+            video: { 
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+                facingMode: 'environment'
+            } 
+        })
+        .then(function(stream) {
+            mediaStream = stream;
+            videoElement.srcObject = stream;
+            videoElement.style.display = 'block';
+            
+            videoFeed.style.display = 'none';
+            videoPlaceholder.style.display = 'none';
+            
+            startCameraBtn.style.display = 'none';
+            stopCameraBtn.style.display = 'inline-block';
+            captureBtn.style.display = 'inline-block';
+            
+            detectionStatus.textContent = '运行中';
+            detectionStatus.className = 'status-value running';
+            detectionCount.textContent = '0 个';
+            
+            realTimeList.innerHTML = '<p class="no-real-time">等待检测结果...</p>';
+            
+            isCameraRunning = true;
+            
+            startStatusPolling();
+            
+            hideLoading();
+            showToast('摄像头已开启，实时检测中...', 'success');
+        })
+        .catch(function(error) {
+            hideLoading();
+            console.error('Camera error:', error);
+            showToast('无法访问摄像头: ' + error.message, 'error');
+        });
+    } else {
+        hideLoading();
+        showToast('您的浏览器不支持摄像头API', 'error');
+    }
 }
 
 function stopCamera() {
     const videoFeed = document.getElementById('videoFeed');
+    const videoElement = document.getElementById('videoElement');
     const videoPlaceholder = document.getElementById('videoPlaceholder');
     const startCameraBtn = document.getElementById('startCameraBtn');
     const stopCameraBtn = document.getElementById('stopCameraBtn');
     const captureBtn = document.getElementById('captureBtn');
     const detectionStatus = document.getElementById('detectionStatus');
     const detectionCount = document.getElementById('detectionCount');
+    const realTimeList = document.getElementById('realTimeList');
     
+    if (mediaStream) {
+        mediaStream.getTracks().forEach(function(track) {
+            track.stop();
+        });
+        mediaStream = null;
+    }
+    
+    videoElement.style.display = 'none';
+    videoElement.srcObject = null;
     videoFeed.style.display = 'none';
     videoPlaceholder.style.display = 'block';
     
@@ -328,21 +372,182 @@ function stopCamera() {
     detectionStatus.className = 'status-value stopped';
     detectionCount.textContent = '0 个';
     
+    realTimeList.innerHTML = '<p class="no-real-time">摄像头未开启，暂无检测结果</p>';
+    
+    isCameraRunning = false;
+    
+    stopStatusPolling();
+    
     showToast('摄像头已关闭', 'success');
 }
 
+function startStatusPolling() {
+    if (statusPollInterval) {
+        clearInterval(statusPollInterval);
+    }
+    
+    statusPollInterval = setInterval(function() {
+        if (!isCameraRunning) {
+            stopStatusPolling();
+            return;
+        }
+        
+        const videoElement = document.getElementById('videoElement');
+        if (videoElement && videoElement.readyState >= 2) {
+            sendFrameForDetection();
+        }
+    }, STATUS_POLL_INTERVAL);
+}
+
+function stopStatusPolling() {
+    if (statusPollInterval) {
+        clearInterval(statusPollInterval);
+        statusPollInterval = null;
+    }
+}
+
+function sendFrameForDetection() {
+    const videoElement = document.getElementById('videoElement');
+    const canvas = document.getElementById('cameraCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    if (!videoElement || videoElement.readyState < 2) {
+        return;
+    }
+    
+    const maxWidth = 800;
+    const maxHeight = 500;
+    let width = videoElement.videoWidth;
+    let height = videoElement.videoHeight;
+    
+    if (width > maxWidth) {
+        height = (maxWidth / width) * height;
+        width = maxWidth;
+    }
+    if (height > maxHeight) {
+        width = (maxHeight / height) * width;
+        height = maxHeight;
+    }
+    
+    canvas.width = width;
+    canvas.height = height;
+    ctx.drawImage(videoElement, 0, 0, width, height);
+    
+    const imageData = canvas.toDataURL('image/jpeg', 0.8);
+    
+    fetch('/camera_capture', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            image: imageData,
+            saveToHistory: false
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            updateCameraDetectionStatus(data);
+            
+            const ctx = canvas.getContext('2d');
+            drawDetectionsOnCanvas(ctx, data.detections, 1, 1);
+        }
+    })
+    .catch(error => {
+        console.error('Detection error:', error);
+    });
+}
+
+function updateCameraDetectionStatus(data) {
+    const detectionCount = document.getElementById('detectionCount');
+    const realTimeList = document.getElementById('realTimeList');
+    const detections = data.detections;
+    
+    detectionCount.textContent = detections.length + ' 个';
+    
+    if (detections.length === 0) {
+        realTimeList.innerHTML = '<p class="no-real-time">当前画面未检测到蘑菇真菌</p>';
+        return;
+    }
+    
+    realTimeList.innerHTML = '';
+    
+    detections.forEach((det, index) => {
+        const item = document.createElement('div');
+        item.className = 'real-time-item';
+        
+        const colors = [
+            '#4CAF50', '#2196F3', '#FF9800', '#9C27B0',
+            '#F44336', '#00BCD4', '#E91E63', '#3F51B5'
+        ];
+        const color = colors[index % colors.length];
+        
+        item.innerHTML = `
+            <div class="real-time-indicator" style="background-color: ${color};"></div>
+            <div class="real-time-info">
+                <div class="real-time-name">${index + 1}. ${det.class_name}</div>
+                <div class="real-time-confidence">置信度: ${(det.confidence * 100).toFixed(2)}%</div>
+            </div>
+        `;
+        
+        realTimeList.appendChild(item);
+    });
+}
+
 function captureFrame() {
+    const videoElement = document.getElementById('videoElement');
+    const canvas = document.getElementById('cameraCanvas');
+    
+    if (!videoElement || videoElement.readyState < 2) {
+        showToast('摄像头未就绪，请稍后重试', 'error');
+        return;
+    }
+    
     showLoading();
     
-    fetch('/video_feed')
-    .then(response => {
-        showToast('截图功能已集成到视频流中', 'success');
+    const width = videoElement.videoWidth;
+    const height = videoElement.videoHeight;
+    
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(videoElement, 0, 0, width, height);
+    
+    const imageData = canvas.toDataURL('image/jpeg', 0.9);
+    
+    fetch('/camera_capture', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            image: imageData,
+            saveToHistory: true
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
         hideLoading();
+        
+        if (data.success) {
+            const detectionCount = data.detections.length;
+            if (detectionCount > 0) {
+                const mushroomNames = data.detections.map(d => d.class_name).join('、');
+                showToast(`截图检测完成！检测到 ${detectionCount} 个目标: ${mushroomNames}`, 'success');
+            } else {
+                showToast('截图检测完成！未检测到蘑菇真菌', 'success');
+            }
+            
+            updateCameraDetectionStatus(data);
+        } else {
+            showToast(data.error || '截图检测失败', 'error');
+        }
     })
     .catch(error => {
         hideLoading();
-        console.error('Error:', error);
-        showToast('截图失败，请重试', 'error');
+        console.error('Capture error:', error);
+        showToast('截图检测失败，请重试', 'error');
     });
 }
 
@@ -452,5 +657,5 @@ function showToast(message, type = 'success') {
     
     setTimeout(function() {
         toast.style.display = 'none';
-    }, 3000);
+    }, 4000);
 }

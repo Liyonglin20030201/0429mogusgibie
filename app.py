@@ -9,6 +9,7 @@ import base64
 import os
 import json
 from datetime import datetime
+import threading
 
 app = Flask(__name__)
 CORS(app)
@@ -22,6 +23,9 @@ os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 os.makedirs(app.config['HISTORY_FOLDER'], exist_ok=True)
 
 model = YOLO('yolov8n.pt')
+
+latest_detections = []
+latest_detections_lock = threading.Lock()
 
 class_mapping = {
     'bird': 'Mushroom_Type_A',
@@ -161,6 +165,8 @@ def upload_image():
     return jsonify({'error': 'Unknown error'}), 500
 
 def generate_frames():
+    global latest_detections
+    
     cap = cv2.VideoCapture(0)
     
     if not cap.isOpened():
@@ -174,6 +180,10 @@ def generate_frames():
             break
         
         detections = process_image(frame)
+        
+        with latest_detections_lock:
+            latest_detections = detections.copy()
+        
         frame = draw_detections(frame, detections)
         
         ret, buffer = cv2.imencode('.jpg', frame)
@@ -190,6 +200,75 @@ def generate_frames():
 def video_feed():
     return Response(generate_frames(),
                    mimetype='multipart/x-mixed-replace; boundary=frame')
+
+@app.route('/camera_detection_status')
+def camera_detection_status():
+    global latest_detections
+    
+    with latest_detections_lock:
+        current_detections = latest_detections.copy()
+    
+    return jsonify({
+        'success': True,
+        'detections': current_detections,
+        'count': len(current_detections),
+        'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    })
+
+@app.route('/camera_capture', methods=['POST'])
+def camera_capture():
+    try:
+        data = request.get_json()
+        if not data or 'image' not in data:
+            return jsonify({'error': 'No image data'}), 400
+        
+        image_data = data['image']
+        save_to_history = data.get('saveToHistory', False)
+        
+        if image_data.startswith('data:image'):
+            image_data = image_data.split(',')[1]
+        
+        image_bytes = base64.b64decode(image_data)
+        nparr = np.frombuffer(image_bytes, np.uint8)
+        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        
+        if img is None:
+            return jsonify({'error': 'Invalid image format'}), 400
+        
+        detections = process_image(img)
+        img_with_detections = draw_detections(img, detections)
+        
+        history_item = None
+        
+        if save_to_history:
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            filename = f'camera_capture_{timestamp}.jpg'
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+            cv2.imwrite(filepath, img_with_detections)
+            
+            history_item = add_to_history(
+                f'/static/uploads/{filename}',
+                detections,
+                'camera'
+            )
+        
+        _, buffer = cv2.imencode('.jpg', img_with_detections)
+        img_base64 = base64.b64encode(buffer).decode('utf-8')
+        
+        response_data = {
+            'success': True,
+            'detections': detections,
+            'image_base64': f'data:image/jpeg;base64,{img_base64}',
+            'count': len(detections)
+        }
+        
+        if history_item:
+            response_data['history_item'] = history_item
+        
+        return jsonify(response_data)
+    
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 @app.route('/history', methods=['GET'])
 def get_history_list():
