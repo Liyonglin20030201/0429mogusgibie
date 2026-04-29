@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>蘑菇真菌检测识别系统</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>🍄 蘑菇真菌检测识别系统</h1>
+            <p class="subtitle">基于YOLOv8的智能图像检测平台</p>
+        </header>
+
+        <nav class="nav-tabs">
+            <button class="nav-tab active" data-tab="upload">图像上传检测</button>
+            <button class="nav-tab" data-tab="camera">实时摄像头检测</button>
+            <button class="nav-tab" data-tab="history">检测历史记录</button>
+        </nav>
+
+        <main class="main-content">
+            <section id="upload-tab" class="tab-content active">
+                <div class="upload-section">
+                    <h2>图像上传检测</h2>
+                    <p class="description">上传包含蘑菇真菌的图片，系统将自动检测并识别蘑菇种类与位置</p>
+                    
+                    <div class="upload-area" id="uploadArea">
+                        <input type="file" id="imageInput" accept="image/*" style="display: none;">
+                        <div class="upload-icon">📁</div>
+                        <p class="upload-text">点击或拖拽图片到此处上传</p>
+                        <p class="upload-hint">支持 JPG, PNG, JPEG 格式</p>
+                    </div>
+                    
+                    <button class="btn-primary" id="uploadBtn">选择图片</button>
+                    <button class="btn-secondary" id="clearUploadBtn" style="display: none;">清除</button>
+                </div>
+
+                <div class="detection-section" id="uploadDetectionSection">
+                    <h2>检测结果</h2>
+                    <div class="image-container">
+                        <canvas id="uploadCanvas"></canvas>
+                        <img id="uploadPreview" style="display: none;">
+                    </div>
+                    
+                    <div class="results-container" id="uploadResultsContainer">
+                        <h3>检测详情</h3>
+                        <div class="results-list" id="uploadResultsList">
+                            <p class="no-results">暂无检测结果</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="camera-tab" class="tab-content">
+                <div class="camera-section">
+                    <h2>实时摄像头检测</h2>
+                    <p class="description">开启摄像头进行实时蘑菇真菌检测，系统将自动识别画面中的蘑菇种类</p>
+                    
+                    <div class="camera-controls">
+                        <button class="btn-primary" id="startCameraBtn">开启摄像头</button>
+                        <button class="btn-danger" id="stopCameraBtn" style="display: none;">关闭摄像头</button>
+                        <button class="btn-secondary" id="captureBtn" style="display: none;">截图保存</button>
+                    </div>
+                    
+                    <div class="video-container">
+                        <video id="videoElement" autoplay playsinline style="display: none;"></video>
+                        <img id="videoFeed" src="/video_feed" style="display: none;">
+                        <canvas id="cameraCanvas"></canvas>
+                        <div class="video-placeholder" id="videoPlaceholder">
+                            <p>📷 摄像头未开启</p>
+                            <p class="placeholder-hint">点击上方按钮开启摄像头</p>
+                        </div>
+                    </div>
+                    
+                    <div class="detection-info">
+                        <h3>检测状态</h3>
+                        <div class="status-info">
+                            <span class="status-label">状态：</span>
+                            <span class="status-value" id="detectionStatus">未开启</span>
+                        </div>
+                        <div class="status-info">
+                            <span class="status-label">检测到目标：</span>
+                            <span class="status-value" id="detectionCount">0 个</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="history-tab" class="tab-content">
+                <div class="history-section">
+                    <h2>检测历史记录</h2>
+                    <div class="history-controls">
+                        <button class="btn-secondary" id="refreshHistoryBtn">刷新列表</button>
+                        <button class="btn-danger" id="clearHistoryBtn">清空历史</button>
+                    </div>
+                    
+                    <div class="history-list" id="historyList">
+                        <p class="no-history">暂无检测历史记录</p>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>© 2024 蘑菇真菌检测识别系统 | 基于YOLOv8与Flask构建</p>
+        </footer>
+    </div>
+
+    <div id="loadingOverlay" class="loading-overlay" style="display: none;">
+        <div class="loading-spinner"></div>
+        <p class="loading-text">正在检测中...</p>
+    </div>
+
+    <div id="toast" class="toast" style="display: none;"></div>
+
+    <script src="/static/js/main.js"></script>
+</body>
+</html>
